@@ -1,0 +1,43 @@
+name: Release pp
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: ./.github/workflows/integration.yml
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build release archives
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir dist
+          for os in linux darwin windows; do
+            for arch in amd64 arm64; do
+              name=pp
+              if [[ $os == windows ]]; then name=pp.exe; fi
+              GOOS=$os GOARCH=$arch go build -trimpath -o "stage/$name" ./cmd/pp
+              archive="pp-${os}-${arch}"
+              if [[ $os == windows ]]; then
+                zip -jq "dist/$archive.zip" "stage/$name"
+              else
+                tar -czf "dist/$archive.tar.gz" -C stage "$name"
+              fi
+            done
+          done
+          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS)
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
